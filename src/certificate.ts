@@ -207,12 +207,18 @@ const firstOf = (values: Map<string, string>, oids: readonly string[]) =>
   oids.map((oid) => values.get(oid)).find((value) => value !== undefined);
 
 /**
- * Whether a certificate identifies the taxpayer with this RUC: its RUC field,
- * or for a natural person, the cédula plus `001`.
+ * Whether a certificate identifies this RUC. A cédula plus `001` identifies
+ * a natural person's RUC only when the certificate has no explicit RUC.
  */
-export const certificateHolds = (info: CertificateInfo, ruc: string) =>
-  info.holder.ruc === ruc ||
-  (info.holder.cedula !== undefined && `${info.holder.cedula}001` === ruc);
+export const certificateHolds = (info: CertificateInfo, ruc: string) => {
+  const { ruc: holderRuc, cedula } = info.holder;
+
+  if (holderRuc !== undefined) {
+    return holderRuc === ruc;
+  }
+
+  return cedula !== undefined && `${cedula}001` === ruc;
+};
 
 // PKCS#12 bag types (RFC 7292, section 4.2).
 const KEY_BAG = "1.2.840.113549.1.12.10.1.1";

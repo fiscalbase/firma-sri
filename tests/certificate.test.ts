@@ -142,6 +142,38 @@ describe("certificate holder", () => {
     expect(readCertificate(p12, "x").holder).toStrictEqual({});
   });
 
+  it("a legal representative's certificate only matches the company RUC", () => {
+    const p12 = createCaStyleCertificate({
+      ca: "security-data",
+      cedula: "0100000000",
+      password: "x",
+      ruc: "0190000000001",
+    });
+
+    const certificate = readCertificate(p12, "x");
+
+    expect(certificateHolds(certificate, "0190000000001")).toBeTruthy();
+    expect(certificateHolds(certificate, "0100000000001")).toBeFalsy();
+  });
+
+  it("adding an explicit company RUC replaces the cédula fallback", () => {
+    hegel.test((tc) => {
+      const suffix = tc.draw(
+        gs.text({ alphabet: "0123456789", minSize: 7, maxSize: 7 })
+      );
+
+      const cedula = `010${suffix}`;
+      const personalRuc = `010${suffix}001`;
+      const companyRuc = `019${suffix}001`;
+      const personalCertificate = info({ cedula });
+      const companyCertificate = info({ cedula, ruc: companyRuc });
+
+      expect(certificateHolds(personalCertificate, personalRuc)).toBeTruthy();
+      expect(certificateHolds(companyCertificate, companyRuc)).toBeTruthy();
+      expect(certificateHolds(companyCertificate, personalRuc)).toBeFalsy();
+    });
+  });
+
   it.each([
     ["its RUC", { ruc: "1792146739001" }, "1792146739001", true],
     ["another RUC", { ruc: "1790012345001" }, "1792146739001", false],

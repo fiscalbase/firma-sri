@@ -138,7 +138,7 @@ certificado.canSign; // false si su clave no puede firmar
 
 #### `certificateHolds(certificado: CertificateInfo, ruc: string): boolean`
 
-Dice si el certificado identifica a ese RUC: por su campo de RUC o, en una persona natural, por su cédula seguida de `001`.
+Dice si el certificado identifica a ese RUC. Si el certificado trae un RUC, solo coincide con ese RUC. Si no lo trae, usa la cédula seguida de `001`.
 
 ### Un certificado de prueba
 
