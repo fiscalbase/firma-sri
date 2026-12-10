@@ -1,14 +1,9 @@
 import type forge from "node-forge";
+import type { CertificateKind } from "./certificate-kinds.ts";
+
+export type { CertificateKind } from "./certificate-kinds.ts";
 
 type Attribute = forge.pki.CertificateField;
-
-/** Whether the holder is a person or one who represents a company. */
-export const CERTIFICATE_KINDS = [
-  "natural_person",
-  "legal_representative",
-] as const;
-
-export type CertificateKind = (typeof CERTIFICATE_KINDS)[number];
 
 // X.520 attribute types (RFC 4519).
 const COMMON_NAME = "2.5.4.3";
