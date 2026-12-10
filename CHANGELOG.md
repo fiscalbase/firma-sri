@@ -1,5 +1,9 @@
 # Registro de cambios
 
+## 1.1.0
+
+- Exporta `CERTIFICATE_KINDS` y el tipo `CertificateKind` en el subcamino ligero `firma-sri/certificate-kinds`, sin dependencias en tiempo de ejecución ni código de firma o XML.
+
 ## 1.0.3
 
 - `certificateHolds` solo acepta el RUC que consta en el certificado. Usa la cédula seguida de `001` cuando el certificado no trae RUC, para que la firma de un representante legal no se confunda con su firma personal.

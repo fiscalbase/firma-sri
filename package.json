@@ -1,6 +1,6 @@
 {
   "name": "firma-sri",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Firma electrónica XAdES-BES de comprobantes electrónicos del SRI de Ecuador con un certificado .p12, y verificación de la firma. Sign and verify Ecuador SRI electronic invoices (XAdES-BES). TypeScript.",
   "keywords": [
     "comprobantes electronicos",
@@ -44,6 +44,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./certificate-kinds": {
+      "types": "./dist/certificate-kinds.d.ts",
+      "default": "./dist/certificate-kinds.js"
     },
     "./testing": {
       "types": "./dist/testing.d.ts",

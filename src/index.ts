@@ -1,6 +1,6 @@
-export { CERTIFICATE_KINDS } from "./certificate-names.ts";
+export { CERTIFICATE_KINDS } from "./certificate-kinds.ts";
 
-export type { CertificateKind } from "./certificate-names.ts";
+export type { CertificateKind } from "./certificate-kinds.ts";
 
 export {
   CertificateError,
