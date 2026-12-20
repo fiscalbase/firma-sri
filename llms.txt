@@ -17,8 +17,9 @@ readCertificate(p12, password).holder; // { ruc: "1792146739001" }
 Things worth knowing before using it:
 
 - The XML's root must carry `id="comprobante"` and declare no namespaces, as the SRI's schemas have it. signXml throws a DocumentError with a `reason` otherwise, and a CertificateError with a `reason` when the .p12 can't be opened.
-- It signs with RSA-SHA1 by default, which the SRI's ficha técnica specifies. Pass `{ algorithm: "sha256" }` as the third argument for RSA-SHA256.
-- signXml doesn't check that the certificate is still valid. Use readCertificate (`notAfter`, `canSign`) for that.
+- For signing multiple documents with the same .p12, use `createSigner({ p12, password })` once and call `signer.sign(xml, options)` repeatedly; it also exposes `signer.certificate` (the same `CertificateInfo` as `readCertificate`) and leaves key lifetime/caching under caller control.
+- It signs with RSA-SHA1 by default, which the SRI's ficha técnica specifies. Pass `{ algorithm: "sha256" }` in the options object for RSA-SHA256.
+- Neither `signXml` nor `createSigner` checks that the certificate is still valid. Use `readCertificate` or `signer.certificate` (`notAfter`, `canSign`) for that.
 - The signing time is the server's clock in Ecuador's time (UTC-5). The SRI rejects a signature dated after its own clock, so keep the clock synchronized.
 - It doesn't build the comprobante's XML, compute the access key (clave de acceso), or send anything to the SRI.
 - `createSelfSignedCertificate` from `firma-sri/testing` makes a throwaway .p12 for tests. The SRI rejects it.

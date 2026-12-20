@@ -10,11 +10,12 @@ export {
 
 export type { CertificateErrorReason, CertificateInfo } from "./certificate.ts";
 
-export { DocumentError, signXml } from "./sign.ts";
+export { createSigner, DocumentError, signXml } from "./sign.ts";
 
 export type {
   DocumentErrorReason,
   SignatureAlgorithm,
+  Signer,
   SigningCertificate,
   SignOptions,
 } from "./sign.ts";

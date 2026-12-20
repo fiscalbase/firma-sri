@@ -93,6 +93,21 @@ Lanza un `CertificateError` cuando no puede abrir el archivo `.p12`.
 
 `signXml` firma con cualquier certificado que el archivo contenga. No mira si caducó ni si su clave puede firmar. Eso lo dice `readCertificate`.
 
+#### `createSigner(certificado: { p12: Uint8Array; password: string }): Signer`
+
+Abre el archivo `.p12` una sola vez y devuelve un `Signer` con `certificate` (los mismos metadatos que devuelve `readCertificate`) y `sign(xml, opciones?)`. Úsalo cuando firmas varios comprobantes con el mismo certificado para evitar descifrar el PKCS#12 y analizar la clave privada en cada documento. El tiempo que la clave permanece en memoria queda bajo tu control.
+
+```typescript
+import { createSigner } from "firma-sri";
+
+const signer = createSigner({ p12, password });
+signer.certificate.notAfter; // vigencia del certificado
+const primero = signer.sign(xml1);
+const segundo = signer.sign(xml2, { algorithm: "sha256" });
+```
+
+Lanza un `CertificateError` si no puede abrir el `.p12`, y `signer.sign` lanza un `DocumentError` si el XML no se puede firmar. Como `signXml`, abre cualquier certificado que el archivo contenga sin comprobar si caducó ni si su clave puede firmar; revisa `signer.certificate` (`notAfter`, `canSign`) antes de firmar.
+
 ### Verificar
 
 #### `verifySignature(xml: string): { certificate: CertificateInfo; signingTime: Date | null }`

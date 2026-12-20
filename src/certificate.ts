@@ -325,7 +325,9 @@ export const openPkcs12 = (
   let pfx: forge.asn1.Asn1;
 
   try {
-    pfx = forge.asn1.fromDer(forge.util.binary.raw.encode(p12));
+    pfx = forge.asn1.fromDer(
+      Buffer.from(p12.buffer, p12.byteOffset, p12.byteLength).toString("latin1")
+    );
   } catch (error) {
     throw new CertificateError(
       "The file isn't a PKCS#12 certificate",

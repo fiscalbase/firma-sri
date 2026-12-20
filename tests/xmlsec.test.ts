@@ -7,7 +7,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { DOMParser } from "@xmldom/xmldom";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildSelfSigned } from "../src/self-signed.ts";
-import { signXml } from "../src/sign.ts";
+import { createSigner, signXml } from "../src/sign.ts";
 import type { SignatureAlgorithm } from "../src/sign.ts";
 import { testKeys } from "./certificates.ts";
 import { comprobante, comprobantes, drawXml } from "./documents.ts";
@@ -89,6 +89,22 @@ describe.skipIf(!installed)("a signed document, read by xmlsec1", () => {
         const signed = signXml(
           comprobante(tc.draw(gs.sampledFrom(comprobantes))),
           certificate(),
+          { algorithm: tc.draw(gs.sampledFrom(algorithms)) }
+        );
+
+        expect(xmlsecVerifies(signed)).toBeTruthy();
+      },
+      { testCases: 12 }
+    );
+  });
+
+  it("verifies repeated signatures from a reusable signer", () => {
+    const signer = createSigner(certificate());
+
+    hegel.test(
+      (tc) => {
+        const signed = signer.sign(
+          comprobante(tc.draw(gs.sampledFrom(comprobantes))),
           { algorithm: tc.draw(gs.sampledFrom(algorithms)) }
         );
 

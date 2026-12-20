@@ -1,10 +1,18 @@
-import { createHash, createSign, randomUUID } from "node:crypto";
+import {
+  createHash,
+  createPrivateKey,
+  createSign,
+  randomUUID,
+} from "node:crypto";
+import type { KeyObject } from "node:crypto";
 import { assertIsElementNode } from "@xmldom/is-dom-node";
 import { DOMParser, onErrorStopParsing } from "@xmldom/xmldom";
+import type { Element } from "@xmldom/xmldom";
 import forge from "node-forge";
 import { C14nCanonicalization } from "xml-crypto";
 import { signatureIssuerName } from "./certificate-names.ts";
-import { openPkcs12 } from "./certificate.ts";
+import { describeCertificate, openPkcs12 } from "./certificate.ts";
+import type { CertificateInfo } from "./certificate.ts";
 
 /** A PKCS#12 file and the password that opens it. */
 export interface SigningCertificate {
@@ -22,6 +30,17 @@ export type SignatureAlgorithm = "sha1" | "sha256";
 export interface SignOptions {
   /** `sha1` by default, as the ficha técnica specifies. */
   algorithm?: SignatureAlgorithm;
+}
+
+/**
+ * A PKCS#12 certificate opened once for repeated signing. The caller owns its
+ * lifetime in memory.
+ */
+export interface Signer {
+  /** The certificate this signer signs with, as `readCertificate` describes it. */
+  readonly certificate: CertificateInfo;
+  /** Signs a comprobante using the already-opened certificate. */
+  readonly sign: (xml: string, options?: SignOptions) => string;
 }
 
 /** Why a document can't be signed. */
@@ -198,44 +217,63 @@ const comprobanteOf = (xml: string) => {
   return { end, root };
 };
 
-/**
- * Signs a comprobante as the SRI's profile asks (ficha técnica, section
- * 6.8): one enveloped XAdES-BES signature, RSA-SHA1 over inclusive Canonical
- * XML 1.0 unless `algorithm` says SHA-256, appended as the root's last
- * child. The document's own characters are left as they were.
- *
- * It throws a `DocumentError` for a document it can't sign and a
- * `CertificateError` for a file it can't open. It signs with any certificate
- * the file holds: whether it's expired or may sign is `readCertificate`'s to
- * tell.
- *
- * `SignedInfo` references three things, each with its digest: the
- * document (XMLDSig's enveloped-signature transform), the XAdES signed
- * properties, which name the moment and the certificate (XAdES sections
- * 7.2.1 and 7.2.2), and the `KeyInfo` that embeds that certificate.
- */
-export const signXml = (
+interface SigningMaterial {
+  readonly keyInfoBody: string;
+  readonly privateKey: KeyObject;
+  readonly signingCertificate: Readonly<Record<SignatureAlgorithm, string>>;
+}
+
+const digestOfText = (
+  algorithm: SignatureAlgorithm,
+  data: string,
+  encoding: "utf-8" | "latin1" = "utf-8"
+) => createHash(algorithm).update(data, encoding).digest("base64");
+
+const prepareMaterial = (
+  key: forge.pki.rsa.PrivateKey,
+  certificate: forge.pki.Certificate
+): SigningMaterial => {
+  const der = forge.asn1
+    .toDer(forge.pki.certificateToAsn1(certificate))
+    .getBytes();
+
+  const keyInfoBody =
+    `<ds:X509Data><ds:X509Certificate>${forge.util.encode64(der)}</ds:X509Certificate></ds:X509Data>` +
+    `<ds:KeyValue><ds:RSAKeyValue><ds:Modulus>${cryptoBinary(key.n)}</ds:Modulus><ds:Exponent>${cryptoBinary(key.e)}</ds:Exponent></ds:RSAKeyValue></ds:KeyValue>`;
+
+  const issuerSerial = `<xades:IssuerSerial><ds:X509IssuerName>${text(signatureIssuerName(certificate.issuer.attributes))}</ds:X509IssuerName><ds:X509SerialNumber>${serialNumber(certificate.serialNumber)}</ds:X509SerialNumber></xades:IssuerSerial>`;
+
+  const certFragment = (algorithm: SignatureAlgorithm) =>
+    `<xades:SigningCertificate><xades:Cert><xades:CertDigest>${digestOf(ALGORITHMS[algorithm].digest, digestOfText(algorithm, der, "latin1"))}</xades:CertDigest>${issuerSerial}</xades:Cert></xades:SigningCertificate>`;
+
+  return {
+    keyInfoBody,
+    privateKey: createPrivateKey(forge.pki.privateKeyToPem(key)),
+    signingCertificate: {
+      sha1: certFragment("sha1"),
+      sha256: certFragment("sha256"),
+    },
+  };
+};
+
+const signParsed = (
   xml: string,
-  { p12, password }: SigningCertificate,
+  root: Element,
+  end: number,
+  material: SigningMaterial,
   { algorithm = "sha1" }: SignOptions = {}
 ): string => {
+  if (!Object.hasOwn(ALGORITHMS, algorithm)) {
+    throw new RangeError(`Unsupported signature algorithm: ${algorithm}`);
+  }
+
   const methods = ALGORITHMS[algorithm];
 
-  const digest = (data: string, encoding: "utf-8" | "latin1" = "utf-8") =>
-    createHash(algorithm).update(data, encoding).digest("base64");
+  const digest = (data: string) => digestOfText(algorithm, data);
 
   // A `ds:Reference` to something `SignedInfo` covers.
   const reference = (attributes: string, transforms: string, value: string) =>
     `<ds:Reference ${attributes}>${transforms}${digestOf(methods.digest, value)}</ds:Reference>`;
-
-  const { root, end } = comprobanteOf(xml);
-  // xmldom's element is one to the canonicalizer, whose types are the DOM's.
-  assertIsElementNode(root);
-  const { key, certificate } = openPkcs12(p12, password);
-
-  const der = forge.asn1
-    .toDer(forge.pki.certificateToAsn1(certificate))
-    .getBytes();
 
   const ids = {
     documentReference: id("DocumentRef"),
@@ -252,10 +290,7 @@ export const signXml = (
   const keyInfo = piece(
     DS_DECLARATION,
     (declarations) =>
-      `<ds:KeyInfo${declarations} Id="${ids.keyInfo}">` +
-      `<ds:X509Data><ds:X509Certificate>${forge.util.encode64(der)}</ds:X509Certificate></ds:X509Data>` +
-      `<ds:KeyValue><ds:RSAKeyValue><ds:Modulus>${cryptoBinary(key.n)}</ds:Modulus><ds:Exponent>${cryptoBinary(key.e)}</ds:Exponent></ds:RSAKeyValue></ds:KeyValue>` +
-      "</ds:KeyInfo>"
+      `<ds:KeyInfo${declarations} Id="${ids.keyInfo}">${material.keyInfoBody}</ds:KeyInfo>`
   );
 
   const properties = piece(
@@ -263,12 +298,7 @@ export const signXml = (
     (declarations) =>
       `<xades:SignedProperties${declarations} Id="${ids.properties}">` +
       "<xades:SignedSignatureProperties>" +
-      `<xades:SigningTime>${signingTime(new Date())}</xades:SigningTime>` +
-      "<xades:SigningCertificate><xades:Cert>" +
-      `<xades:CertDigest>${digestOf(methods.digest, digest(der, "latin1"))}</xades:CertDigest>` +
-      `<xades:IssuerSerial><ds:X509IssuerName>${text(signatureIssuerName(certificate.issuer.attributes))}</ds:X509IssuerName><ds:X509SerialNumber>${serialNumber(certificate.serialNumber)}</ds:X509SerialNumber></xades:IssuerSerial>` +
-      "</xades:Cert></xades:SigningCertificate>" +
-      "</xades:SignedSignatureProperties>" +
+      `<xades:SigningTime>${signingTime(new Date())}</xades:SigningTime>${material.signingCertificate[algorithm]}</xades:SignedSignatureProperties>` +
       "<xades:SignedDataObjectProperties>" +
       `<xades:DataObjectFormat ObjectReference="#${ids.documentReference}"><xades:Description>Firma digital</xades:Description><xades:MimeType>text/xml</xades:MimeType><xades:Encoding>UTF-8</xades:Encoding></xades:DataObjectFormat>` +
       "</xades:SignedDataObjectProperties>" +
@@ -301,7 +331,7 @@ export const signXml = (
   // 6.4.2).
   const signatureValue = createSign(methods.node)
     .update(signedInfo.canonical, "utf-8")
-    .sign(forge.pki.privateKeyToPem(key), "base64");
+    .sign(material.privateKey, "base64");
 
   const signature =
     `<ds:Signature${DS_DECLARATION} Id="${ids.signature}">${signedInfo.embedded}` +
@@ -310,4 +340,68 @@ export const signXml = (
     "</ds:Signature>";
 
   return `${xml.slice(0, end)}${signature}${xml.slice(end)}`;
+};
+
+const cloneCertificateInfo = (info: CertificateInfo): CertificateInfo => ({
+  ...info,
+  holder: { ...info.holder },
+  notAfter: new Date(info.notAfter),
+  notBefore: new Date(info.notBefore),
+});
+
+/**
+ * Opens a PKCS#12 file once and returns a reusable `Signer` with its
+ * certificate metadata and precomputed signing material ready for repeated
+ * `sign` calls, avoiding repeated PKCS#12 decryption and key parsing.
+ *
+ * It throws a `CertificateError` when the file can't be opened. Like
+ * `signXml`, it opens any certificate the file holds: inspect
+ * `signer.certificate` (`notAfter`, `canSign`) before signing.
+ */
+export const createSigner = ({ p12, password }: SigningCertificate): Signer => {
+  const { key, certificate } = openPkcs12(p12, password);
+  const info = describeCertificate(certificate);
+  const material = prepareMaterial(key, certificate);
+
+  return Object.freeze({
+    get certificate() {
+      return cloneCertificateInfo(info);
+    },
+    sign: (xml: string, options?: SignOptions) => {
+      const { root, end } = comprobanteOf(xml);
+      // xmldom's element is one to the canonicalizer, whose types are the DOM's.
+      assertIsElementNode(root);
+
+      return signParsed(xml, root, end, material, options);
+    },
+  });
+};
+
+/**
+ * Signs a comprobante as the SRI's profile asks (ficha técnica, section
+ * 6.8): one enveloped XAdES-BES signature, RSA-SHA1 over inclusive Canonical
+ * XML 1.0 unless `algorithm` says SHA-256, appended as the root's last
+ * child. The document's own characters are left as they were.
+ *
+ * It throws a `DocumentError` for a document it can't sign and a
+ * `CertificateError` for a file it can't open. It signs with any certificate
+ * the file holds: whether it's expired or may sign is `readCertificate`'s to
+ * tell.
+ *
+ * `SignedInfo` references three things, each with its digest: the
+ * document (XMLDSig's enveloped-signature transform), the XAdES signed
+ * properties, which name the moment and the certificate (XAdES sections
+ * 7.2.1 and 7.2.2), and the `KeyInfo` that embeds that certificate.
+ */
+export const signXml = (
+  xml: string,
+  { p12, password }: SigningCertificate,
+  options?: SignOptions
+): string => {
+  const { root, end } = comprobanteOf(xml);
+  // xmldom's element is one to the canonicalizer, whose types are the DOM's.
+  assertIsElementNode(root);
+  const { key, certificate } = openPkcs12(p12, password);
+
+  return signParsed(xml, root, end, prepareMaterial(key, certificate), options);
 };
