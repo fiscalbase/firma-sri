@@ -1,5 +1,9 @@
 # Registro de cambios
 
+## 1.2.0
+
+- Añade `createSigner({ p12, password })` y el tipo `Signer` (`{ certificate, sign }`) para abrir un certificado `.p12` una sola vez y reutilizar su clave privada, sus metadatos y los fragmentos estáticos de la firma XAdES-BES en múltiples documentos, manteniendo el ciclo de vida de la clave en memoria bajo tu control.
+
 ## 1.1.0
 
 - Exporta `CERTIFICATE_KINDS` y el tipo `CertificateKind` en el subcamino ligero `firma-sri/certificate-kinds`, sin dependencias en tiempo de ejecución ni código de firma o XML.

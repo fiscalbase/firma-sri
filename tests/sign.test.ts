@@ -5,10 +5,10 @@ import { DOMParser } from "@xmldom/xmldom";
 import type { Element } from "@xmldom/xmldom";
 import forge from "node-forge";
 import { describe, expect, it, vi } from "vitest";
-import { readCertificate } from "../src/certificate.ts";
+import { CertificateError, readCertificate } from "../src/certificate.ts";
 import { buildSelfSigned } from "../src/self-signed.ts";
-import { DocumentError, signXml } from "../src/sign.ts";
-import type { SignatureAlgorithm } from "../src/sign.ts";
+import { createSigner, DocumentError, signXml } from "../src/sign.ts";
+import type { SignatureAlgorithm, SignOptions } from "../src/sign.ts";
 import { SignatureError, verifySignature } from "../src/verify.ts";
 import { testKeys } from "./certificates.ts";
 import {
@@ -577,5 +577,249 @@ describe("what can't be signed", () => {
     );
 
     expect(refusal(signed)).toBe("already_signed");
+  });
+
+  it("refuses an unsignable document before opening the certificate (contract)", () => {
+    let caught: unknown;
+
+    try {
+      signXml('<factura id="otro"><a>1</a></factura>', {
+        p12: new Uint8Array([1, 2, 3]),
+        password: "wrong",
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught instanceof DocumentError ? caught.reason : caught).toBe(
+      "root_id"
+    );
+  });
+});
+
+const ALGORITHM_URIS = {
+  sha1: {
+    digest: `${DSIG}sha1`,
+    signature: `${DSIG}rsa-sha1`,
+  },
+  sha256: {
+    digest: "http://www.w3.org/2001/04/xmlenc#sha256",
+    signature: "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
+  },
+} as const;
+
+const signatureIds = (signed: string) => {
+  const nodes = new DOMParser()
+    .parseFromString(signed, "text/xml")
+    .getElementsByTagNameNS("*", "*");
+
+  return Array.from({ length: nodes.length }, (_, index) =>
+    nodes.item(index)?.getAttribute("Id")
+  ).filter((value): value is string => value !== null && value !== "");
+};
+
+const signatureAlgorithms = (signed: string) => ({
+  digests: elements(signed, DSIG, "DigestMethod").map((node) =>
+    node?.getAttribute("Algorithm")
+  ),
+  signature: elements(signed, DSIG, "SignatureMethod")[0]?.getAttribute(
+    "Algorithm"
+  ),
+});
+
+const certOnlyP12 = (password: string) => {
+  const keys = testKeys(0);
+  const cert = forge.pki.createCertificate();
+  cert.publicKey = keys.publicKey;
+  cert.serialNumber = "01";
+  cert.validity.notBefore = new Date("2026-01-01T00:00:00Z");
+  cert.validity.notAfter = new Date("2027-01-01T00:00:00Z");
+  cert.setSubject([{ name: "commonName", value: "CERT ONLY" }]);
+  cert.setIssuer([{ name: "commonName", value: "CERT ONLY" }]);
+  cert.sign(keys.privateKey, forge.md.sha256.create());
+
+  const der = forge.asn1
+    .toDer(forge.pkcs12.toPkcs12Asn1(null, [cert], password))
+    .getBytes();
+
+  return new Uint8Array(Buffer.from(der, "latin1"));
+};
+
+const certificateRefusal = (p12: Uint8Array, password: string) => {
+  try {
+    createSigner({ p12, password });
+  } catch (error) {
+    return error instanceof CertificateError ? error.reason : error;
+  }
+
+  return null;
+};
+
+describe("a reusable signer", () => {
+  it("reads non-zero byteOffset subarrays, isolates certificate metadata, and signs repeatedly with fresh IDs and chosen XMLDSig / RFC 6931 algorithms", () => {
+    hegel.test(
+      (tc) => {
+        const p12 = drawCertificate(tc);
+        const expectedInfo = readCertificate(p12, PASSWORD);
+        const prefix = tc.draw(gs.integers({ maxValue: 32, minValue: 1 }));
+        const padded = new Uint8Array(prefix + p12.length + prefix).fill(0xff);
+        padded.set(p12, prefix);
+        const slice = padded.subarray(prefix, prefix + p12.length);
+        const signer = createSigner({ p12: slice, password: PASSWORD });
+        padded.fill(0);
+
+        const mutated = signer.certificate;
+        mutated.canSign = !mutated.canSign;
+        mutated.holder.ruc = "0000000000000";
+        mutated.notAfter.setTime(0);
+
+        const firstXml = drawXml(tc);
+        const secondXml = drawXml(tc);
+        const firstInstant = drawInstant(tc);
+        const secondInstant = drawInstant(tc);
+        const firstAlgorithm = drawAlgorithm(tc);
+
+        const secondAlgorithm: SignatureAlgorithm =
+          firstAlgorithm === "sha1" ? "sha256" : "sha1";
+
+        const firstSigned = pinned(firstInstant, () =>
+          signer.sign(firstXml, { algorithm: firstAlgorithm })
+        );
+
+        const secondSigned = pinned(secondInstant, () =>
+          signer.sign(secondXml, { algorithm: secondAlgorithm })
+        );
+
+        const firstVerified = verifySignature(firstSigned);
+        const secondVerified = verifySignature(secondSigned);
+        const firstIds = signatureIds(firstSigned);
+        const secondIds = signatureIds(secondSigned);
+        const firstIdSet = new Set(firstIds);
+
+        const overlappingIds = secondIds.filter((value) =>
+          firstIdSet.has(value)
+        );
+
+        const firstAlgs = signatureAlgorithms(firstSigned);
+        const secondAlgs = signatureAlgorithms(secondSigned);
+
+        expect({
+          certificate: signer.certificate,
+          firstCertificate: firstVerified.certificate,
+          firstDigestsMatch: firstAlgs.digests.every(
+            (uri) => uri === ALGORITHM_URIS[firstAlgorithm].digest
+          ),
+          firstPreserved: firstSigned.replace(SIGNATURE, ""),
+          firstSignatureMethod: firstAlgs.signature,
+          firstTime: firstVerified.signingTime?.getTime(),
+          hasIds: firstIds.length > 0 && secondIds.length === firstIds.length,
+          overlappingIds,
+          secondCertificate: secondVerified.certificate,
+          secondDigestsMatch: secondAlgs.digests.every(
+            (uri) => uri === ALGORITHM_URIS[secondAlgorithm].digest
+          ),
+          secondPreserved: secondSigned.replace(SIGNATURE, ""),
+          secondSignatureMethod: secondAlgs.signature,
+          secondTime: secondVerified.signingTime?.getTime(),
+        }).toStrictEqual({
+          certificate: expectedInfo,
+          firstCertificate: expectedInfo,
+          firstDigestsMatch: true,
+          firstPreserved: firstXml,
+          firstSignatureMethod: ALGORITHM_URIS[firstAlgorithm].signature,
+          firstTime: Math.floor(firstInstant.getTime() / 1000) * 1000,
+          hasIds: true,
+          overlappingIds: [],
+          secondCertificate: expectedInfo,
+          secondDigestsMatch: true,
+          secondPreserved: secondXml,
+          secondSignatureMethod: ALGORITHM_URIS[secondAlgorithm].signature,
+          secondTime: Math.floor(secondInstant.getTime() / 1000) * 1000,
+        });
+      },
+      { testCases: 20 }
+    );
+  });
+
+  it("produces XMLDSig and XAdES 1.3.2 schema-valid signatures across comprobantes", async () => {
+    const p12 = buildSelfSigned({
+      commonName: "HOLDER",
+      keys: testKeys(0),
+      password: PASSWORD,
+    });
+
+    const signer = createSigner({ p12, password: PASSWORD });
+
+    const results = await Promise.all(
+      comprobantes.map(async (kind) => {
+        const signed = signer.sign(comprobante(kind));
+
+        return {
+          certificate: verifySignature(signed).certificate,
+          xades: await xadesErrors(signatureOf(signed)),
+          xsd: await xsdErrors(signed, COMPROBANTES[kind]),
+        };
+      })
+    );
+
+    expect(results).toStrictEqual(
+      comprobantes.map(() => ({
+        certificate: signer.certificate,
+        xades: [],
+        xsd: [],
+      }))
+    );
+  });
+
+  it("refuses unreadable certificates with CertificateError (contract)", () => {
+    const valid = buildSelfSigned({
+      commonName: "HOLDER",
+      keys: testKeys(0),
+      password: PASSWORD,
+    });
+
+    expect([
+      certificateRefusal(new Uint8Array([1, 2, 3]), PASSWORD),
+      certificateRefusal(valid, "wrong"),
+      certificateRefusal(certOnlyP12(PASSWORD), PASSWORD),
+    ]).toStrictEqual(["not_pkcs12", "wrong_password", "no_private_key"]);
+  });
+
+  it("refuses unsupported algorithms with RangeError (contract)", () => {
+    const p12 = buildSelfSigned({
+      commonName: "HOLDER",
+      keys: testKeys(0),
+      password: PASSWORD,
+    });
+
+    const signer = createSigner({ p12, password: PASSWORD });
+    const options: SignOptions = {};
+    Object.defineProperty(options, "algorithm", {
+      enumerable: true,
+      value: "toString",
+    });
+
+    expect(() => signer.sign(comprobante("factura"), options)).toThrow(
+      RangeError
+    );
+  });
+
+  it("stays usable after refusing an unsignable document (contract)", () => {
+    const p12 = buildSelfSigned({
+      commonName: "HOLDER",
+      keys: testKeys(0),
+      password: PASSWORD,
+    });
+
+    const signer = createSigner({ p12, password: PASSWORD });
+
+    expect(() => signer.sign('<factura id="otro"><a>1</a></factura>')).toThrow(
+      DocumentError
+    );
+
+    const signed = signer.sign(comprobante("factura"));
+    expect(verifySignature(signed).certificate).toStrictEqual(
+      signer.certificate
+    );
   });
 });
