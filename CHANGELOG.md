@@ -1,5 +1,9 @@
 # Registro de cambios
 
+## 1.2.1
+
+- Corrige un fallo intermitente al firmar con `signXml` o `createSigner`. Si el reloj cambiaba de segundo durante la firma, la hora del XML podía diferir de la que se usó para calcular el resumen de `SignedProperties`. Ahora ambas se toman del mismo instante.
+
 ## 1.2.0
 
 - Añade `createSigner({ p12, password })` y el tipo `Signer` (`{ certificate, sign }`) para abrir un certificado `.p12` una sola vez y reutilizar su clave privada, sus metadatos y los fragmentos estáticos de la firma XAdES-BES en múltiples documentos, manteniendo el ciclo de vida de la clave en memoria bajo tu control.
