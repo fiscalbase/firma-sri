@@ -293,12 +293,16 @@ const signParsed = (
       `<ds:KeyInfo${declarations} Id="${ids.keyInfo}">${material.keyInfoBody}</ds:KeyInfo>`
   );
 
+  // Both renderings of SignedProperties must describe the same instant,
+  // even when the clock ticks between the digest and the embedded XML.
+  const signedAt = signingTime(new Date());
+
   const properties = piece(
     DS_DECLARATION + XADES_DECLARATION,
     (declarations) =>
       `<xades:SignedProperties${declarations} Id="${ids.properties}">` +
       "<xades:SignedSignatureProperties>" +
-      `<xades:SigningTime>${signingTime(new Date())}</xades:SigningTime>${material.signingCertificate[algorithm]}</xades:SignedSignatureProperties>` +
+      `<xades:SigningTime>${signedAt}</xades:SigningTime>${material.signingCertificate[algorithm]}</xades:SignedSignatureProperties>` +
       "<xades:SignedDataObjectProperties>" +
       `<xades:DataObjectFormat ObjectReference="#${ids.documentReference}"><xades:Description>Firma digital</xades:Description><xades:MimeType>text/xml</xades:MimeType><xades:Encoding>UTF-8</xades:Encoding></xades:DataObjectFormat>` +
       "</xades:SignedDataObjectProperties>" +

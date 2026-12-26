@@ -152,6 +152,52 @@ const IDENTIFIERS = {
 };
 
 describe("a signed document", () => {
+  it.each(algorithms)(
+    "verifies with %s when the clock advances during signing",
+    (algorithm) => {
+      const xml = comprobante("factura");
+
+      const signer = createSigner({
+        p12: buildSelfSigned({
+          commonName: "HOLDER",
+          keys: testKeys(0),
+          password: PASSWORD,
+        }),
+        password: PASSWORD,
+      });
+
+      // A Facturador import failed across this second boundary. Advance one
+      // second per clock read without depending on how often the signer reads it.
+      const start = Date.parse("2026-12-25T23:26:54-05:00");
+      let next = start;
+
+      class AdvancingDate extends Date {
+        constructor(value: number | string | Date = AdvancingDate.now()) {
+          super(value);
+        }
+        static override now() {
+          const instant = next;
+          next += 1000;
+
+          return instant;
+        }
+      }
+
+      vi.stubGlobal("Date", AdvancingDate);
+      let signed: string;
+
+      try {
+        signed = signer.sign(xml, { algorithm });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      const { signingTime } = verifySignature(signed);
+      expect(signingTime?.getTime()).toBeGreaterThanOrEqual(start);
+      expect(signingTime?.getTime()).toBeLessThan(next);
+    }
+  );
+
   it("verifies with its certificate, signed at that moment in Ecuador's time, and keeps every character it had", () => {
     hegel.test(
       (tc) => {
