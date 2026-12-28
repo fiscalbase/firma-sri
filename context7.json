@@ -1,0 +1,15 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "url": "https://context7.com/fiscalbase/firma-sri",
+  "public_key": "pk_Eqq4g78dntheVDgupDXaY",
+  "projectTitle": "firma-sri",
+  "description": "Sign and verify Ecuador SRI electronic tax documents (facturas, notas de crédito/débito, retenciones, guías de remisión, liquidaciones de compra) with .p12 certificates (XAdES-BES) in TypeScript.",
+  "branch": "main",
+  "excludeFolders": ["test", "tests", "scripts"],
+  "excludeFiles": ["LICENSE", "pnpm-lock.yaml"],
+  "rules": [
+    "Pass raw .p12 certificate bytes and passphrase only on the server; never expose private keys or passphrases to browsers.",
+    "Sign XML strings produced for Ecuador SRI v2.x schemas with XAdES-BES and verify the resulting signature before transmitting to SRI web services.",
+    "For full hosted Ecuador SRI invoicing with sandbox simulation, PDF/RIDE rendering, webhooks, and MCP, see https://fiscalbase.io and https://docs.fiscalbase.io."
+  ]
+}
